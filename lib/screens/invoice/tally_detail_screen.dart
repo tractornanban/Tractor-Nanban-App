@@ -9,6 +9,7 @@ import '../../models/invoice_model.dart';
 import '../../models/party_model.dart';
 import '../../models/payment_model.dart';
 import '../../providers/app_provider.dart';
+import '../../widgets/confirmation_dialog.dart';
 import '../../widgets/custom_app_bar.dart';
 
 class TallyDetailScreen extends StatefulWidget {
@@ -24,6 +25,7 @@ class _TallyDetailScreenState extends State<TallyDetailScreen> {
   final Set<String> _selectedInvoiceIds = {};
   Map<String, List<InvoiceItemModel>> _itemsByInvoice = {};
   bool _isSubmitting = false;
+  bool _showTalliedHistory = false;
 
   @override
   void initState() {
@@ -203,17 +205,59 @@ class _TallyDetailScreenState extends State<TallyDetailScreen> {
     }
   }
 
+  Future<void> _onUntallyPressed(AppProvider provider, InvoiceModel inv, int paidPaise) async {
+    if (_isSubmitting) return;
+    final ok = await showConfirmationDialog(
+      context,
+      title: 'Untally ${inv.invoiceNumber}?',
+      message:
+          'This will remove the recorded payment (${Formatters.formatPaise(paidPaise)}) and move ${inv.invoiceNumber} back to Tally.',
+      confirmLabel: 'Untally',
+      isDestructive: true,
+    );
+    if (!ok || !mounted) return;
+
+    setState(() => _isSubmitting = true);
+    try {
+      await provider.untallyInvoice(invoice: inv);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${inv.invoiceNumber} moved back to Tally'),
+            backgroundColor: AppColors.primaryGreen,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to untally: $e'),
+            backgroundColor: AppColors.pendingRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const CustomAppBar(showBackButton: true),
       body: Consumer<AppProvider>(
         builder: (context, provider, _) {
+          final partyInvoices = provider.invoicesForParty(widget.party.id);
           // Only show generated bills that still have an unpaid balance;
-          // once tallied/paid in full, they disappear from the Tally list.
-          final untalliedInvoices = provider
-              .invoicesForParty(widget.party.id)
+          // once tallied/paid in full, they move to Tallied History.
+          final untalliedInvoices = partyInvoices
               .where((inv) => provider.getRemainingBalanceForInvoiceSync(inv) > 0)
+              .toList();
+          final talliedInvoices = partyInvoices
+              .where((inv) =>
+                  provider.getPaidAmountForInvoiceSync(inv.id) > 0 &&
+                  provider.getRemainingBalanceForInvoiceSync(inv) == 0)
               .toList();
 
           _selectedInvoiceIds.removeWhere(
@@ -229,16 +273,50 @@ class _TallyDetailScreenState extends State<TallyDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Tally to ${widget.party.name}',
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryGreen,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Tally to ${widget.party.name}',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryGreen,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          setState(() => _showTalliedHistory = !_showTalliedHistory),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor:
+                            _showTalliedHistory ? AppColors.primaryGreen : Colors.white,
+                        foregroundColor:
+                            _showTalliedHistory ? Colors.white : AppColors.primaryGreen,
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      icon: Icon(
+                        _showTalliedHistory
+                            ? Icons.fact_check_rounded
+                            : Icons.history_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _showTalliedHistory
+                            ? 'Back to Tally'
+                            : 'Tallied History (${talliedInvoices.length})',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                Container(
+                if (_showTalliedHistory)
+                  _buildTalliedHistorySection(provider, talliedInvoices)
+                else
+                  Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: AppColors.lightGreen,
@@ -456,6 +534,179 @@ class _TallyDetailScreenState extends State<TallyDetailScreen> {
           );
         },
       ),
+    );
+  }
+
+  Widget _buildTalliedHistorySection(
+    AppProvider provider,
+    List<InvoiceModel> talliedInvoices,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.lightGreen,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.shadowColor,
+            blurRadius: 6,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: talliedInvoices.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Column(
+                children: [
+                  Icon(Icons.history_rounded, size: 42, color: AppColors.secondaryText),
+                  SizedBox(height: 8),
+                  Text(
+                    'No tallied bills for this party yet.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: talliedInvoices.map((inv) {
+                final items = _itemsByInvoice[inv.id] ?? [];
+                final paidPaise = provider.getPaidAmountForInvoiceSync(inv.id);
+                final invPayments =
+                    provider.payments.where((p) => p.invoiceId == inv.id).toList();
+                final lastPay = invPayments.isNotEmpty ? invPayments.first : null;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.borderLight),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            inv.invoiceNumber,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                              color: AppColors.primaryGreen,
+                            ),
+                          ),
+                          Text(
+                            Formatters.formatIsoDate(
+                              inv.invoiceDate,
+                              pattern: provider.dateFormat,
+                            ),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.secondaryText,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (items.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        ...items.map(
+                          (item) => Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  flex: 4,
+                                  child: Text(
+                                    item.workNameSnapshot,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text(
+                                    item.displayQuantityOrDuration,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.pendingRed,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text(
+                                    Formatters.formatPaise(item.amountPaise),
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.earningsGreen,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Divider(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Paid: ${Formatters.formatPaise(paidPaise)}',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.earningsGreen,
+                                  ),
+                                ),
+                                if (lastPay != null)
+                                  Text(
+                                    '${lastPay.paymentMethod} • ${Formatters.formatIsoDate(lastPay.paymentDate, pattern: provider.dateFormat)}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.secondaryText,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _isSubmitting
+                                ? null
+                                : () => _onUntallyPressed(provider, inv, paidPaise),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.pendingRed,
+                              side: const BorderSide(color: AppColors.pendingRed),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                            ),
+                            icon: const Icon(Icons.undo_rounded, size: 17),
+                            label: const Text('Untally'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
     );
   }
 }

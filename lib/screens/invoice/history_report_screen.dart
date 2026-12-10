@@ -1,11 +1,17 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/invoice_item_model.dart';
 import '../../models/invoice_model.dart';
 import '../../models/work_model.dart';
 import '../../providers/app_provider.dart';
+import '../../services/excel_service.dart';
 import '../../widgets/custom_app_bar.dart';
 import 'invoice_detail_screen.dart';
 
@@ -139,6 +145,112 @@ class _HistoryReportScreenState extends State<HistoryReportScreen> {
     }
   }
 
+  Future<void> _exportExcel(AppProvider provider) async {
+    final invoices = _filteredInvoices ?? const [];
+    final works = _filteredAndSortedWorks();
+    if (invoices.isEmpty && works.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No data to export for the selected period.'),
+          backgroundColor: AppColors.pendingRed,
+        ),
+      );
+      return;
+    }
+
+    try {
+      final paidByInvoice = <String, int>{
+        for (final inv in invoices)
+          inv.id: provider.getPaidAmountForInvoiceSync(inv.id),
+      };
+      final bytes = ExcelService().buildHistoryReportXlsx(
+        invoices: invoices,
+        itemsByInvoice: _itemsByInvoice,
+        paidByInvoicePaise: paidByInvoice,
+        works: works,
+        partyNamesById: _partyNamesById,
+        dateFormat: provider.dateFormat,
+      );
+      final stamp = DateTime.now().toIso8601String().split('T').first;
+      final fileName = 'TractorNanban_Report_$stamp.xlsx';
+
+      if (!mounted) return;
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Excel Ready: $fileName',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${invoices.length} invoices • ${works.length} work entries',
+                  style: const TextStyle(color: AppColors.secondaryText, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop('save'),
+                  icon: const Icon(Icons.save_alt_rounded),
+                  label: const Text('Save to Device Storage'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop('share'),
+                  icon: const Icon(Icons.share_rounded),
+                  label: const Text('Share Excel (.xlsx)'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      if (action == 'save') {
+        final savedUri = await FilePicker.saveFile(
+          dialogTitle: 'Save Excel Report',
+          fileName: fileName,
+          bytes: bytes,
+        );
+        if (savedUri != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Excel saved: $fileName'),
+              backgroundColor: AppColors.primaryGreen,
+            ),
+          );
+        }
+      } else if (action == 'share') {
+        final tempDir = await getTemporaryDirectory();
+        final tempFile = File(p.join(tempDir.path, fileName));
+        await tempFile.writeAsBytes(bytes, flush: true);
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(tempFile.path)],
+            text: 'Tractor Nanban Report ($fileName)',
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Excel export failed: $e'),
+            backgroundColor: AppColors.pendingRed,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -156,13 +268,32 @@ class _HistoryReportScreenState extends State<HistoryReportScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  s.historyReport,
-                  style: const TextStyle(
-                    color: AppColors.primaryGreen,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        s.historyReport,
+                        style: const TextStyle(
+                          color: AppColors.primaryGreen,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _loading ? null : () => _exportExcel(provider),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryGreen,
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      icon: const Icon(Icons.table_view_rounded, size: 18),
+                      label: const Text(
+                        'Excel',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
 

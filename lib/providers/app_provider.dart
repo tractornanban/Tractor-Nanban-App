@@ -592,6 +592,19 @@ class AppProvider extends ChangeNotifier {
     return recordedPaise;
   }
 
+  Future<void> untallyInvoice({required InvoiceModel invoice}) async {
+    final deleted = await db.deletePaymentsForInvoice(invoice.id);
+    if (deleted > 0) {
+      await addNotification(
+        title: 'Invoice Untallied',
+        message:
+            'Untallied ${invoice.invoiceNumber} for ${invoice.partyNameSnapshot}.',
+        category: 'payment',
+      );
+      await refreshAll();
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // NOTIFICATIONS & SETTINGS & BACKUP META
   // ---------------------------------------------------------------------------

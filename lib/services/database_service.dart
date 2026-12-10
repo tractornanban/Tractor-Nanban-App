@@ -610,6 +610,12 @@ class DatabaseService {
     });
   }
 
+  /// Deletes all recorded payments for an invoice (used to untally a tallied bill).
+  Future<int> deletePaymentsForInvoice(String invoiceId) async {
+    final db = await database;
+    return db.delete('payments', where: 'invoice_id = ?', whereArgs: [invoiceId]);
+  }
+
   /// Records payments for selected billed work entries from Tally.
   /// Groups selected items by invoice and records exact payment up to remaining invoice balance.
   Future<int> recordTallyPayments({
