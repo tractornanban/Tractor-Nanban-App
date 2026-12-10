@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/app_provider.dart';
 import '../widgets/custom_bottom_navigation.dart';
+import '../widgets/smart_banner_ad.dart';
 import 'home/home_screen.dart';
 import 'implements/implements_screen.dart';
 import 'invoice/invoice_screen.dart';
@@ -92,9 +93,15 @@ class _MainShellState extends State<MainShell> {
                 ],
               ),
             ),
-            bottomNavigationBar: CustomBottomNavigation(
-              currentIndex: currentIndex,
-              onTap: (idx) => _onTabTapped(idx, provider),
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SmartBannerAd(),
+                CustomBottomNavigation(
+                  currentIndex: currentIndex,
+                  onTap: (idx) => _onTabTapped(idx, provider),
+                ),
+              ],
             ),
           ),
         );
